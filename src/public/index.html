@@ -1,0 +1,888 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OpenThread Visualizer</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: #1a1a2e; color: #e0e0e0; padding: 20px; }
+
+    .header { display: flex; align-items: center; gap: 16px; margin-bottom: 8px; }
+    h1 { color: #fff; }
+    #refresh-btn {
+      padding: 8px 18px; background: #0f3460; border: 1px solid #1a5276; border-radius: 6px;
+      color: #fff; cursor: pointer; font-size: 0.9em; transition: background 0.15s;
+    }
+    #refresh-btn:hover { background: #1a5276; }
+    #refresh-btn:active { background: #0a2540; }
+    #refresh-btn.loading { opacity: 0.6; cursor: wait; }
+    .status { font-size: 0.8em; color: #666; margin-bottom: 12px; }
+    .error { color: #f04040; background: #2a1010; padding: 12px; border-radius: 8px; margin-bottom: 12px; display: none; }
+
+    /* Network info cards */
+    .network-info { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+    .info-card {
+      background: #16213e; border: 1px solid #0f3460; border-radius: 8px;
+      padding: 10px 14px; min-width: 120px; cursor: help;
+    }
+    .info-card .label { font-size: 0.7em; color: #888; text-transform: uppercase; letter-spacing: 0.5px; }
+    .info-card .value { font-size: 1.1em; font-weight: bold; margin-top: 2px; }
+
+    /* Legend */
+    .legend { display: flex; gap: 16px; margin-bottom: 12px; font-size: 0.8em; color: #888; flex-wrap: wrap; }
+    .legend-item { display: flex; align-items: center; gap: 4px; }
+    .legend-dot { width: 10px; height: 10px; border-radius: 50%; }
+
+    /* Section headers */
+    .section-title { font-size: 0.85em; text-transform: uppercase; color: #666; letter-spacing: 1px; margin-bottom: 8px; margin-top: 4px; }
+
+    /* Graph view */
+    #graph-view { position: relative; margin-bottom: 24px; }
+    #graph-canvas {
+      width: 100%; height: 500px; background: #0d1b2a; border-radius: 8px;
+      border: 1px solid #0f3460; cursor: grab;
+    }
+    #graph-canvas:active { cursor: grabbing; }
+    #zoom-controls {
+      position: absolute; bottom: 12px; right: 12px; display: flex; flex-direction: column; gap: 4px;
+    }
+    #zoom-controls button {
+      width: 32px; height: 32px; background: #16213e; border: 1px solid #0f3460; border-radius: 6px;
+      color: #fff; font-size: 16px; cursor: pointer; display: flex; align-items: center; justify-content: center;
+    }
+    #zoom-controls button:hover { background: #1a5276; }
+
+    /* Detail panel - positioned fixed so it works for both views */
+    #detail-panel {
+      position: fixed; top: 60px; right: 20px; width: 340px;
+      background: #16213ef0; border: 1px solid #0f3460; border-radius: 8px;
+      padding: 16px; display: none; max-height: calc(100vh - 80px); overflow-y: auto;
+      font-size: 0.85em; z-index: 100; backdrop-filter: blur(8px);
+    }
+    #detail-panel h3 { margin-bottom: 8px; color: #fff; }
+    #detail-panel .close-btn {
+      position: absolute; top: 8px; right: 12px; cursor: pointer;
+      color: #888; font-size: 1.2em; background: none; border: none;
+    }
+    #detail-panel .close-btn:hover { color: #fff; }
+    .detail-row { display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid #1a1a3e; }
+    .detail-row .dlabel { color: #888; cursor: help; }
+    .detail-row .dvalue { color: #ccc; text-align: right; max-width: 200px; word-break: break-all; }
+    .detail-section { margin-top: 10px; padding-top: 6px; border-top: 1px solid #0f3460; }
+    .detail-section h4 { color: #aaa; font-size: 0.85em; margin-bottom: 4px; }
+
+    /* List view */
+    table { width: 100%; border-collapse: collapse; background: #16213e; border-radius: 8px; overflow: hidden; }
+    th {
+      background: #0f3460; padding: 10px 12px; text-align: left;
+      font-size: 0.8em; text-transform: uppercase; color: #aaa; cursor: help;
+    }
+    td { padding: 10px 12px; border-bottom: 1px solid #1a1a3e; font-size: 0.9em; }
+    tr.role-leader { border-left: 3px solid #f0c040; }
+    tr.role-router { border-left: 3px solid #40a0f0; }
+    tr.role-child { border-left: 3px solid #60c060; }
+    .role-badge {
+      display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 0.8em; font-weight: bold;
+    }
+    .role-badge.leader { background: #f0c040; color: #000; }
+    .role-badge.router { background: #40a0f0; color: #000; }
+    .role-badge.child { background: #60c060; color: #000; }
+    .ftd-badge { font-size: 0.75em; padding: 1px 6px; border-radius: 3px; background: #333; color: #ccc; cursor: help; }
+    .ip-list { font-size: 0.75em; color: #999; max-width: 280px; word-break: break-all; }
+    .clickable-row { cursor: pointer; }
+    .clickable-row:hover { background: #1a2a4e; }
+
+    /* Edge detail */
+    .lq-bar { display: inline-block; height: 10px; border-radius: 2px; margin-right: 2px; }
+    .lq-3 { background: #4caf50; }
+    .lq-2 { background: #ff9800; }
+    .lq-1 { background: #f44336; }
+    .lq-0 { background: #555; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>OpenThread Visualizer</h1>
+    <button id="refresh-btn" title="Fetch latest data from OTBR and Home Assistant">Refresh</button>
+  </div>
+  <div class="status" id="status">Click Refresh to load data</div>
+  <div class="error" id="error"></div>
+  <div class="network-info" id="network-info"></div>
+
+  <div class="legend">
+    <div class="legend-item" title="Thread Leader - elected coordinator that manages router ID assignment and network data distribution"><div class="legend-dot" style="background:#f0c040"></div> Leader</div>
+    <div class="legend-item" title="Thread Router - forwards packets for other devices, maintains routing table"><div class="legend-dot" style="background:#40a0f0"></div> Router</div>
+    <div class="legend-item" title="Thread End Device (Child) - communicates only through its parent router, may sleep to save power"><div class="legend-dot" style="background:#60c060"></div> Child</div>
+    <div class="legend-item" title="Unknown role"><div class="legend-dot" style="background:#888"></div> Unknown</div>
+    <div class="legend-item" style="margin-left:16px" title="Thicker lines indicate better link quality between devices. Green=LQ3 (excellent), Orange=LQ2 (good), Red=LQ1 (weak)">Line thickness = link quality</div>
+  </div>
+
+  <!-- Route path finder -->
+  <div id="path-bar" style="display:none; background:#16213e; border:1px solid #0f3460; border-radius:8px; padding:10px 14px; margin-bottom:12px;">
+    <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+      <span style="font-size:0.8em; color:#888;">ROUTE PATH:</span>
+      <select id="path-from" style="background:#0d1b2a; color:#e0e0e0; border:1px solid #0f3460; border-radius:4px; padding:4px 8px;"></select>
+      <span style="color:#666;">&rarr;</span>
+      <select id="path-to" style="background:#0d1b2a; color:#e0e0e0; border:1px solid #0f3460; border-radius:4px; padding:4px 8px;"></select>
+      <button id="path-find" style="padding:4px 12px; background:#0f3460; border:1px solid #1a5276; border-radius:4px; color:#fff; cursor:pointer; font-size:0.85em;">Find Path</button>
+      <button id="path-clear" style="padding:4px 12px; background:#2a1a1a; border:1px solid #5a2020; border-radius:4px; color:#f88; cursor:pointer; font-size:0.85em;">Clear</button>
+      <span id="path-info" style="font-size:0.85em; color:#aaa;"></span>
+    </div>
+  </div>
+
+  <!-- Graph -->
+  <div class="section-title">Network Topology</div>
+  <div id="graph-view">
+    <canvas id="graph-canvas"></canvas>
+    <div id="zoom-controls">
+      <button id="zoom-in" title="Zoom in">+</button>
+      <button id="zoom-reset" title="Reset zoom">1:1</button>
+      <button id="zoom-out" title="Zoom out">&minus;</button>
+    </div>
+  </div>
+
+  <!-- List -->
+  <div class="section-title" style="margin-top:20px">Device List</div>
+  <div id="list-view">
+    <table>
+      <thead>
+        <tr>
+          <th title="Device name from Home Assistant, or extended MAC address if unnamed">Name</th>
+          <th title="Thread role: Leader (network coordinator), Router (packet forwarder), or Child (end device)">Role</th>
+          <th title="Full Thread Device (FTD) can route, Minimal Thread Device (MTD) is a sleepy end device">Type</th>
+          <th title="Routing Locator - 16-bit short address used for mesh routing. Upper 6 bits = Router ID, lower 10 bits = Child ID">RLOC16</th>
+          <th title="Number of hops to reach the Leader. 0 = this device is the leader or directly connected">Leader Cost</th>
+          <th title="Number of neighbors at each Link Quality level. LQ3=excellent (>20dB), LQ2=good (10-20dB), LQ1=weak (<10dB margin)">LQ (3/2/1)</th>
+          <th title="MAC layer errors. High counts may indicate interference, distance issues, or hardware problems. In=receive errors, Out=transmit errors">MAC Err (In/Out)</th>
+          <th title="IPv6 addresses assigned to this device on the Thread mesh">IPv6 Addresses</th>
+        </tr>
+      </thead>
+      <tbody id="device-tbody"></tbody>
+    </table>
+  </div>
+
+  <!-- Detail panel (shared, fixed position) -->
+  <div id="detail-panel">
+    <button class="close-btn" id="close-detail">&times;</button>
+    <div id="detail-content"></div>
+  </div>
+
+  <script>
+    let networkData = null;
+    let selectedNode = null;
+    let selectedEdge = null;
+
+    // --- Graph simulation state ---
+    let nodes = [];
+    let edges = [];
+    let dragging = null;
+    let panOffset = { x: 0, y: 0 };
+    let isPanning = false;
+    let panStart = { x: 0, y: 0 };
+    let zoomLevel = 1;
+
+    let highlightedPath = []; // array of extAddresses forming the path
+
+    const ROLE_COLORS = { leader: '#f0c040', router: '#40a0f0', child: '#60c060', unknown: '#888' };
+    const NODE_RADIUS = 24;
+
+    // --- Refresh button ---
+    document.getElementById('refresh-btn').addEventListener('click', fetchData);
+
+    document.getElementById('close-detail').addEventListener('click', () => {
+      document.getElementById('detail-panel').style.display = 'none';
+      selectedNode = null;
+      selectedEdge = null;
+      drawGraph();
+    });
+
+    function zoomBy(factor) {
+      const canvas = document.getElementById('graph-canvas');
+      const rect = canvas.getBoundingClientRect();
+      const cx = rect.width / 2, cy = rect.height / 2;
+      const oldZoom = zoomLevel;
+      zoomLevel = Math.min(5, Math.max(0.2, zoomLevel * factor));
+      panOffset.x = cx - (cx - panOffset.x) * (zoomLevel / oldZoom);
+      panOffset.y = cy - (cy - panOffset.y) * (zoomLevel / oldZoom);
+    }
+    document.getElementById('zoom-in').addEventListener('click', () => { zoomBy(1.25); });
+    document.getElementById('zoom-out').addEventListener('click', () => { zoomBy(0.8); });
+    document.getElementById('zoom-reset').addEventListener('click', () => {
+      zoomLevel = 1; panOffset = { x: 0, y: 0 };
+    });
+
+    // --- Network info ---
+    function renderNetworkInfo(state) {
+      const el = document.getElementById('network-info');
+      const cards = [
+        { label: 'Network', value: state.networkName || 'Unknown', tip: 'Thread network name from the active operational dataset' },
+        { label: 'BR State', value: state.borderRouterState || 'Unknown', tip: 'Current state of the OpenThread Border Router (leader, router, child, disabled, detached)' },
+        { label: 'Channel', value: state.channel ?? 'N/A', tip: 'IEEE 802.15.4 radio channel (11-26). All devices on the mesh use the same channel' },
+        { label: 'PAN ID', value: state.panId || 'N/A', tip: 'Personal Area Network ID - identifies this Thread network on the radio channel' },
+        { label: 'Routers', value: state.routerCount ?? 'N/A', tip: 'Number of active routers in the Thread mesh. Thread allows up to 32 routers' },
+        { label: 'Devices', value: state.devices.length, tip: 'Total number of devices visible in the Thread network diagnostics' },
+      ];
+      el.innerHTML = cards.map(c => `
+        <div class="info-card" title="${c.tip}">
+          <div class="label">${c.label}</div>
+          <div class="value">${c.value}</div>
+        </div>
+      `).join('');
+    }
+
+    // --- Build graph data from network state ---
+    function buildGraph(state) {
+      const canvas = document.getElementById('graph-canvas');
+      const dpr = window.devicePixelRatio || 1;
+      const W = canvas.width / dpr;
+      const H = canvas.height / dpr;
+      const cx = W / 2;
+      const cy = H / 2;
+
+      // Preserve existing positions if possible
+      const oldPositions = {};
+      for (const n of nodes) oldPositions[n.id] = { x: n.x, y: n.y, vx: n.vx, vy: n.vy };
+
+      nodes = state.devices.map((d, i) => {
+        const old = oldPositions[d.extAddress];
+        const angle = (2 * Math.PI * i) / state.devices.length;
+        return {
+          id: d.extAddress,
+          device: d,
+          x: old ? old.x : cx + Math.cos(angle) * Math.min(W, H) * 0.35 + (Math.random() - 0.5) * 30,
+          y: old ? old.y : cy + Math.sin(angle) * Math.min(W, H) * 0.35 + (Math.random() - 0.5) * 30,
+          vx: old ? old.vx : 0,
+          vy: old ? old.vy : 0,
+        };
+      });
+
+      // Build edges from route data
+      edges = [];
+      const nodeByRouterId = {};
+      for (const n of nodes) {
+        const rid = n.device.rloc16 >> 10;
+        nodeByRouterId[rid] = n;
+      }
+
+      for (const n of nodes) {
+        for (const route of n.device.route || []) {
+          const target = nodeByRouterId[route.RouteId];
+          if (!target || target.id === n.id) continue;
+          // Only show direct links (cost <= 1) or links with nonzero LQ (actual neighbors)
+          const isDirect = route.RouteCost <= 1 || route.LinkQualityOut > 0 || route.LinkQualityIn > 0;
+          if (!isDirect) continue;
+          const edgeId = [n.id, target.id].sort().join('-');
+          if (edges.find(e => e.id === edgeId)) {
+            const existing = edges.find(e => e.id === edgeId);
+            existing.lqOut = Math.max(existing.lqOut, route.LinkQualityOut);
+            existing.lqIn = Math.max(existing.lqIn, route.LinkQualityIn);
+            existing.cost = Math.min(existing.cost, route.RouteCost);
+            continue;
+          }
+          edges.push({
+            id: edgeId,
+            source: n,
+            target,
+            lqOut: route.LinkQualityOut,
+            lqIn: route.LinkQualityIn,
+            cost: route.RouteCost,
+            routeData: route,
+          });
+        }
+      }
+    }
+
+    // --- Force simulation ---
+    function simulate() {
+      const k = 0.003;
+      const repulsion = 30000;
+      const damping = 0.85;
+      const canvas = document.getElementById('graph-canvas');
+      const dpr = window.devicePixelRatio || 1;
+      const cx = canvas.width / dpr / 2;
+      const cy = canvas.height / dpr / 2;
+
+      for (let i = 0; i < nodes.length; i++) {
+        for (let j = i + 1; j < nodes.length; j++) {
+          const dx = nodes[j].x - nodes[i].x;
+          const dy = nodes[j].y - nodes[i].y;
+          const dist = Math.max(Math.sqrt(dx * dx + dy * dy), 1);
+          const force = repulsion / (dist * dist);
+          const fx = (dx / dist) * force;
+          const fy = (dy / dist) * force;
+          nodes[i].vx -= fx; nodes[i].vy -= fy;
+          nodes[j].vx += fx; nodes[j].vy += fy;
+        }
+      }
+
+      for (const edge of edges) {
+        const dx = edge.target.x - edge.source.x;
+        const dy = edge.target.y - edge.source.y;
+        const dist = Math.max(Math.sqrt(dx * dx + dy * dy), 1);
+        const force = k * (dist - 250);
+        const fx = (dx / dist) * force;
+        const fy = (dy / dist) * force;
+        edge.source.vx += fx; edge.source.vy += fy;
+        edge.target.vx -= fx; edge.target.vy -= fy;
+      }
+
+      for (const n of nodes) {
+        n.vx += (cx - n.x) * 0.001;
+        n.vy += (cy - n.y) * 0.001;
+      }
+
+      for (const n of nodes) {
+        if (n === dragging) continue;
+        n.vx *= damping; n.vy *= damping;
+        n.x += n.vx; n.y += n.vy;
+      }
+    }
+
+    // --- Draw ---
+    function drawGraph() {
+      const canvas = document.getElementById('graph-canvas');
+      const ctx = canvas.getContext('2d');
+      const dpr = window.devicePixelRatio || 1;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
+
+      ctx.save();
+      ctx.translate(panOffset.x, panOffset.y);
+      ctx.scale(zoomLevel, zoomLevel);
+
+      // Build set of highlighted edge pairs for fast lookup
+      const pathEdges = new Set();
+      const pathNodes = new Set(highlightedPath);
+      for (let i = 0; i < highlightedPath.length - 1; i++) {
+        pathEdges.add([highlightedPath[i], highlightedPath[i+1]].sort().join('-'));
+      }
+      const hasPath = highlightedPath.length > 1;
+
+      // Draw edges
+      for (const edge of edges) {
+        const maxLQ = Math.max(edge.lqOut, edge.lqIn);
+        const isSelected = selectedEdge && selectedEdge.id === edge.id;
+        const isOnPath = pathEdges.has(edge.id);
+
+        ctx.beginPath();
+        ctx.moveTo(edge.source.x, edge.source.y);
+        ctx.lineTo(edge.target.x, edge.target.y);
+
+        if (isSelected) {
+          ctx.strokeStyle = '#fff'; ctx.lineWidth = 4;
+        } else if (isOnPath) {
+          ctx.strokeStyle = '#ffeb3b'; ctx.lineWidth = 4;
+        } else if (hasPath) {
+          ctx.strokeStyle = 'rgba(100,100,100,0.1)'; ctx.lineWidth = 1;
+        } else {
+          const alpha = maxLQ === 0 ? 0.15 : 0.2 + maxLQ * 0.2;
+          ctx.strokeStyle = maxLQ >= 3 ? `rgba(76,175,80,${alpha})` :
+                            maxLQ >= 2 ? `rgba(255,152,0,${alpha})` :
+                            maxLQ >= 1 ? `rgba(244,67,54,${alpha})` :
+                            `rgba(100,100,100,${alpha})`;
+          ctx.lineWidth = Math.max(1, maxLQ);
+        }
+        ctx.stroke();
+
+        if (maxLQ > 0) {
+          const mx = (edge.source.x + edge.target.x) / 2;
+          const my = (edge.source.y + edge.target.y) / 2;
+          ctx.font = '10px system-ui';
+          ctx.fillStyle = '#666';
+          ctx.textAlign = 'center';
+          ctx.fillText(`${edge.cost}`, mx, my - 4);
+        }
+      }
+
+      // Draw nodes
+      for (const node of nodes) {
+        const d = node.device;
+        const isSelected = selectedNode && selectedNode.id === node.id;
+        const isOnPath = pathNodes.has(node.id);
+        const color = ROLE_COLORS[d.role] || ROLE_COLORS.unknown;
+        const dimmed = hasPath && !isOnPath && !isSelected;
+
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, NODE_RADIUS, 0, Math.PI * 2);
+        ctx.fillStyle = isSelected ? color : isOnPath ? color : dimmed ? color + '15' : color + '44';
+        ctx.fill();
+        ctx.strokeStyle = isSelected ? '#fff' : isOnPath ? '#ffeb3b' : dimmed ? color + '30' : color;
+        ctx.lineWidth = isSelected ? 3 : isOnPath ? 3 : 2;
+        ctx.stroke();
+
+        // Border router indicator (double ring)
+        if (d.isBorderRouter) {
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, NODE_RADIUS + 4, 0, Math.PI * 2);
+          ctx.strokeStyle = color + '88';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+
+        const label = d.haName || d.extAddress.slice(0, 8) + '...';
+        ctx.font = '11px system-ui';
+        ctx.fillStyle = '#e0e0e0';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillText(label, node.x, node.y + NODE_RADIUS + 4, 120);
+
+        ctx.font = 'bold 10px system-ui';
+        ctx.fillStyle = '#fff';
+        ctx.textBaseline = 'middle';
+        const roleLabel = d.role === 'leader' ? 'L' : d.role === 'router' ? 'R' : 'C';
+        ctx.fillText(roleLabel, node.x, node.y);
+      }
+
+      ctx.restore();
+    }
+
+    // --- Canvas interaction ---
+    function setupCanvas() {
+      const canvas = document.getElementById('graph-canvas');
+      const dpr = window.devicePixelRatio || 1;
+
+      function resize() {
+        const rect = canvas.getBoundingClientRect();
+        canvas.width = rect.width * dpr;
+        canvas.height = rect.height * dpr;
+        canvas.style.width = rect.width + 'px';
+        canvas.style.height = rect.height + 'px';
+      }
+      resize();
+      window.addEventListener('resize', resize);
+
+      function getPos(e) {
+        const rect = canvas.getBoundingClientRect();
+        return {
+          x: ((e.clientX - rect.left) - panOffset.x) / zoomLevel,
+          y: ((e.clientY - rect.top) - panOffset.y) / zoomLevel,
+        };
+      }
+
+      function findNode(pos) {
+        for (const n of nodes) {
+          const dx = n.x - pos.x, dy = n.y - pos.y;
+          if (dx * dx + dy * dy < NODE_RADIUS * NODE_RADIUS) return n;
+        }
+        return null;
+      }
+
+      function findEdge(pos) {
+        for (const e of edges) {
+          const dx = e.target.x - e.source.x, dy = e.target.y - e.source.y;
+          const len = Math.sqrt(dx * dx + dy * dy);
+          if (len === 0) continue;
+          const t = Math.max(0, Math.min(1, ((pos.x - e.source.x) * dx + (pos.y - e.source.y) * dy) / (len * len)));
+          const px = e.source.x + t * dx, py = e.source.y + t * dy;
+          if (Math.sqrt((pos.x - px) ** 2 + (pos.y - py) ** 2) < 8) return e;
+        }
+        return null;
+      }
+
+      canvas.addEventListener('mousedown', (e) => {
+        const pos = getPos(e);
+        const node = findNode(pos);
+        if (node) { dragging = node; canvas.style.cursor = 'grabbing'; }
+        else { isPanning = true; panStart = { x: e.clientX - panOffset.x, y: e.clientY - panOffset.y }; }
+      });
+
+      canvas.addEventListener('mousemove', (e) => {
+        if (dragging) { const pos = getPos(e); dragging.x = pos.x; dragging.y = pos.y; dragging.vx = 0; dragging.vy = 0; }
+        else if (isPanning) { panOffset.x = e.clientX - panStart.x; panOffset.y = e.clientY - panStart.y; }
+      });
+
+      canvas.addEventListener('mouseup', () => {
+        if (dragging) { dragging = null; canvas.style.cursor = 'grab'; }
+        else if (isPanning) { isPanning = false; }
+      });
+
+      canvas.addEventListener('click', (e) => {
+        const pos = getPos(e);
+        const node = findNode(pos);
+        if (node) { selectedNode = node; selectedEdge = null; showNodeDetail(node.device); drawGraph(); return; }
+        const edge = findEdge(pos);
+        if (edge) { selectedEdge = edge; selectedNode = null; showEdgeDetail(edge); drawGraph(); return; }
+      });
+
+      canvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const rect = canvas.getBoundingClientRect();
+        const mouseX = e.clientX - rect.left;
+        const mouseY = e.clientY - rect.top;
+
+        const oldZoom = zoomLevel;
+        const delta = e.deltaY > 0 ? 0.9 : 1.1;
+        zoomLevel = Math.min(5, Math.max(0.2, zoomLevel * delta));
+
+        // Zoom toward mouse position
+        panOffset.x = mouseX - (mouseX - panOffset.x) * (zoomLevel / oldZoom);
+        panOffset.y = mouseY - (mouseY - panOffset.y) * (zoomLevel / oldZoom);
+      }, { passive: false });
+    }
+
+    // --- Tooltips for detail rows ---
+    const TIPS = {
+      'Ext Address': 'IEEE 802.15.4 Extended Address - unique 64-bit hardware identifier for this device',
+      'Model': 'Device hardware model as reported to Home Assistant',
+      'Manufacturer': 'Device manufacturer as reported to Home Assistant',
+      'Role': 'Thread mesh role: Leader coordinates the network, Routers forward traffic, Children are end devices',
+      'Type': 'FTD (Full Thread Device) can become a router. MTD (Minimal Thread Device) is always a child and may sleep',
+      'RLOC16': 'Routing Locator - 16-bit address for mesh routing. Format: [Router ID (6 bits)][Child ID (10 bits)]',
+      'Router ID': 'Unique ID assigned to this router by the Leader (0-62). Derived from upper 6 bits of RLOC16',
+      'Leader Cost': 'Number of hops to the Leader. 0 means this device IS the leader or is directly connected',
+      'Active Routers': 'Total number of active routers this device sees in the network',
+      'LQ3 (excellent)': 'Number of neighbors with Link Quality 3 (>20dB margin, very reliable)',
+      'LQ2 (good)': 'Number of neighbors with Link Quality 2 (10-20dB margin, generally reliable)',
+      'LQ1 (weak)': 'Number of neighbors with Link Quality 1 (<10dB margin, unreliable, may cause retransmissions)',
+      'InErrors': 'Received frames with errors (CRC failures, etc). High values suggest interference or weak signal',
+      'OutErrors': 'Transmit failures (no ACK received). High values suggest the target device is too far or congested',
+      'InUcast': 'Unicast frames received (addressed directly to this device)',
+      'OutUcast': 'Unicast frames transmitted by this device',
+      'InBroadcast': 'Broadcast/multicast frames received',
+      'OutBroadcast': 'Broadcast/multicast frames transmitted',
+      'InDiscards': 'Received frames that were valid but dropped (buffer full, duplicate, etc)',
+      'OutDiscards': 'Frames queued for transmit but dropped before sending',
+      'Route Cost': 'Estimated cost to reach the destination. Lower is better. 0=direct neighbor',
+      'LQ Out': 'Outgoing Link Quality to the neighbor (3=excellent, 2=good, 1=weak, 0=unknown)',
+      'LQ In': 'Incoming Link Quality from the neighbor (3=excellent, 2=good, 1=weak, 0=unknown)',
+    };
+
+    function tipAttr(label) {
+      const tip = TIPS[label];
+      return tip ? ` title="${tip}"` : '';
+    }
+
+    // --- Detail panels ---
+    function showNodeDetail(d) {
+      const panel = document.getElementById('detail-panel');
+      const content = document.getElementById('detail-content');
+
+      const rloc = '0x' + d.rloc16.toString(16).toUpperCase().padStart(4, '0');
+      const routerId = d.rloc16 >> 10;
+
+      let html = `<h3>${escapeHtml(d.haName || d.extAddress)}</h3>`;
+      if (d.haName) html += drow('Ext Address', d.extAddress);
+      if (d.haModel) html += drow('Model', escapeHtml(d.haModel));
+      if (d.haManufacturer) html += drow('Manufacturer', escapeHtml(d.haManufacturer));
+      html += drow('Role', `<span class="role-badge ${d.role}">${d.role}</span>`);
+      html += drow('Type', d.isFtd ? 'FTD' : 'MTD');
+      html += drow('RLOC16', rloc);
+      html += drow('Router ID', routerId);
+      html += drow('Leader Cost', d.leaderCost);
+      html += drow('Active Routers', d.activeRouters);
+
+      html += `<div class="detail-section"><h4>Link Quality Neighbors</h4>`;
+      html += drow('LQ3 (excellent)', d.linkQuality3);
+      html += drow('LQ2 (good)', d.linkQuality2);
+      html += drow('LQ1 (weak)', d.linkQuality1);
+      html += `</div>`;
+
+      if (d.macCounters && Object.keys(d.macCounters).length) {
+        html += `<div class="detail-section"><h4 title="IEEE 802.15.4 MAC layer packet and error counters. Useful for diagnosing connectivity issues">MAC Counters</h4>`;
+        const macKeys = [
+          ['ifInErrors', 'In Errors'], ['ifOutErrors', 'Out Errors'],
+          ['ifInUcastPkts', 'In Unicast'], ['ifOutUcastPkts', 'Out Unicast'],
+          ['ifInBroadcastPkts', 'In Broadcast'], ['ifOutBroadcastPkts', 'Out Broadcast'],
+          ['ifInDiscards', 'In Discards'], ['ifOutDiscards', 'Out Discards'],
+          ['ifInUnknownProtos', 'In Unknown Proto'],
+        ];
+        for (const [key, label] of macKeys) {
+          const val = d.macCounters[key] ?? d.macCounters[key.charAt(0).toUpperCase() + key.slice(1)];
+          if (val !== undefined) {
+            html += drow(label, val.toLocaleString());
+          }
+        }
+        html += `</div>`;
+      }
+
+      if (d.ipAddresses.length) {
+        html += `<div class="detail-section"><h4 title="IPv6 addresses assigned to this device. Includes mesh-local (fdb9:...), link-local (fe80::), and global addresses">IPv6 Addresses</h4>`;
+        for (const ip of d.ipAddresses) {
+          html += `<div style="font-size:0.8em;color:#999;padding:1px 0;word-break:break-all">${ip}</div>`;
+        }
+        html += `</div>`;
+      }
+
+      if (d.route && d.route.length) {
+        html += `<div class="detail-section"><h4 title="This device's routing table showing paths to all other routers in the mesh">Route Table</h4>`;
+        for (const r of d.route) {
+          const targetNode = networkData?.devices.find(dev => (dev.rloc16 >> 10) === r.RouteId);
+          const name = targetNode ? (targetNode.haName || targetNode.extAddress.slice(0, 8)) : `Router ${r.RouteId}`;
+          html += `<div class="detail-row">
+            <span class="dlabel">${escapeHtml(name)}</span>
+            <span class="dvalue">${lqBar(r.LinkQualityOut)}${lqBar(r.LinkQualityIn)} cost:${r.RouteCost}</span>
+          </div>`;
+        }
+        html += `</div>`;
+      }
+
+      content.innerHTML = html;
+      panel.style.display = 'block';
+    }
+
+    function showEdgeDetail(edge) {
+      const panel = document.getElementById('detail-panel');
+      const content = document.getElementById('detail-content');
+
+      const srcName = edge.source.device.haName || edge.source.device.extAddress.slice(0, 8);
+      const tgtName = edge.target.device.haName || edge.target.device.extAddress.slice(0, 8);
+
+      let html = `<h3>Link: ${escapeHtml(srcName)} &harr; ${escapeHtml(tgtName)}</h3>`;
+      html += drow('Route Cost', edge.cost);
+      html += drow('LQ Out', `${lqBar(edge.lqOut)} ${edge.lqOut}/3`);
+      html += drow('LQ In', `${lqBar(edge.lqIn)} ${edge.lqIn}/3`);
+
+      html += `<div class="detail-section"><h4 title="Route metrics as seen from ${escapeHtml(srcName)}'s perspective">Forward (${escapeHtml(srcName)} &rarr; ${escapeHtml(tgtName)})</h4>`;
+      const srcRoute = edge.source.device.route?.find(r => r.RouteId === (edge.target.device.rloc16 >> 10));
+      if (srcRoute) {
+        html += drow('LQ Out', `${lqBar(srcRoute.LinkQualityOut)} ${srcRoute.LinkQualityOut}/3`);
+        html += drow('LQ In', `${lqBar(srcRoute.LinkQualityIn)} ${srcRoute.LinkQualityIn}/3`);
+        html += drow('Route Cost', srcRoute.RouteCost);
+      } else { html += `<div style="color:#666;font-size:0.85em">No direct route</div>`; }
+      html += `</div>`;
+
+      html += `<div class="detail-section"><h4 title="Route metrics as seen from ${escapeHtml(tgtName)}'s perspective">Reverse (${escapeHtml(tgtName)} &rarr; ${escapeHtml(srcName)})</h4>`;
+      const tgtRoute = edge.target.device.route?.find(r => r.RouteId === (edge.source.device.rloc16 >> 10));
+      if (tgtRoute) {
+        html += drow('LQ Out', `${lqBar(tgtRoute.LinkQualityOut)} ${tgtRoute.LinkQualityOut}/3`);
+        html += drow('LQ In', `${lqBar(tgtRoute.LinkQualityIn)} ${tgtRoute.LinkQualityIn}/3`);
+        html += drow('Route Cost', tgtRoute.RouteCost);
+      } else { html += `<div style="color:#666;font-size:0.85em">No direct route</div>`; }
+      html += `</div>`;
+
+      content.innerHTML = html;
+      panel.style.display = 'block';
+    }
+
+    function drow(label, value) {
+      return `<div class="detail-row"><span class="dlabel"${tipAttr(label)}>${label}</span><span class="dvalue">${value}</span></div>`;
+    }
+
+    function lqBar(lq) {
+      const cls = lq >= 3 ? 'lq-3' : lq >= 2 ? 'lq-2' : lq >= 1 ? 'lq-1' : 'lq-0';
+      const labels = ['unknown/no link', 'weak (<10dB margin)', 'good (10-20dB margin)', 'excellent (>20dB margin)'];
+      return `<span class="lq-bar ${cls}" style="width:${Math.max(4, lq * 12)}px" title="Link Quality ${lq}: ${labels[lq]}"></span>`;
+    }
+
+    // --- List view ---
+    function renderDevices(devices) {
+      const tbody = document.getElementById('device-tbody');
+      if (devices.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:#888">No devices found</td></tr>';
+        return;
+      }
+
+      const roleOrder = { leader: 0, router: 1, child: 2, unknown: 3 };
+      devices.sort((a, b) => (roleOrder[a.role] ?? 3) - (roleOrder[b.role] ?? 3));
+
+      tbody.innerHTML = devices.map(d => {
+        const name = d.haName || d.extAddress;
+        const ips = d.ipAddresses.join('<br>');
+        const mc = d.macCounters || {};
+        const inErr = mc.IfInErrors ?? mc.ifInErrors ?? 0;
+        const outErr = mc.IfOutErrors ?? mc.ifOutErrors ?? 0;
+        const ftdTip = d.isFtd
+          ? 'Full Thread Device - can route packets and become a router'
+          : 'Minimal Thread Device - end device only, may sleep to save power';
+        return `
+          <tr class="role-${d.role} clickable-row" data-ext="${d.extAddress}" title="Click for full details">
+            <td>
+              <div>${escapeHtml(name)}</div>
+              ${d.haModel ? `<div style="font-size:0.7em;color:#666">${escapeHtml(d.haManufacturer || '')} ${escapeHtml(d.haModel)}</div>` : ''}
+              ${(!d.haName) ? `<div style="font-size:0.7em;color:#555">${d.extAddress}</div>` : ''}
+            </td>
+            <td><span class="role-badge ${d.role}" title="${d.role === 'leader' ? 'Network coordinator - manages router IDs and distributes network data' : d.role === 'router' ? 'Forwards packets for other devices in the mesh' : 'End device - communicates through its parent router'}">${d.role}</span></td>
+            <td><span class="ftd-badge" title="${ftdTip}">${d.isFtd ? 'FTD' : 'MTD'}</span></td>
+            <td title="Router ID: ${d.rloc16 >> 10}">0x${d.rloc16.toString(16).toUpperCase().padStart(4, '0')}</td>
+            <td title="${d.leaderCost === 0 ? 'This device is the leader or directly connected' : d.leaderCost + ' hop(s) to leader'}">${d.leaderCost}</td>
+            <td title="Neighbors: ${d.linkQuality3} excellent / ${d.linkQuality2} good / ${d.linkQuality1} weak">${d.linkQuality3}/${d.linkQuality2}/${d.linkQuality1}</td>
+            <td style="color:${(inErr + outErr) > 100 ? '#f44' : '#999'}" title="In: ${inErr} receive errors, Out: ${outErr} transmit failures">${inErr} / ${outErr}</td>
+            <td class="ip-list">${ips || '<span style="color:#555">none</span>'}</td>
+          </tr>
+        `;
+      }).join('');
+
+      tbody.querySelectorAll('.clickable-row').forEach(row => {
+        row.addEventListener('click', () => {
+          const ext = row.dataset.ext;
+          const device = networkData.devices.find(d => d.extAddress === ext);
+          if (device) showNodeDetail(device);
+        });
+      });
+    }
+
+    function escapeHtml(str) {
+      const div = document.createElement('div');
+      div.textContent = str;
+      return div.innerHTML;
+    }
+
+    // --- Route path finding ---
+    function findPath(fromExt, toExt) {
+      if (!networkData || fromExt === toExt) return null;
+
+      // Build adjacency from edges (direct radio links only)
+      const adj = {};
+      for (const n of nodes) adj[n.id] = [];
+      for (const edge of edges) {
+        const maxLQ = Math.max(edge.lqOut, edge.lqIn);
+        if (maxLQ === 0) continue;
+        // Cost: lower LQ = higher cost. Use inverse so LQ3 is cheapest.
+        const cost = 4 - maxLQ; // LQ3->1, LQ2->2, LQ1->3
+        adj[edge.source.id].push({ to: edge.target.id, cost, edge });
+        adj[edge.target.id].push({ to: edge.source.id, cost, edge });
+      }
+
+      // Also include child-parent links: children connect through their parent router
+      const nodeByRloc = {};
+      for (const n of nodes) nodeByRloc[n.device.rloc16] = n;
+      for (const n of nodes) {
+        if (n.device.role === 'child') {
+          const parentRloc = n.device.rloc16 & 0xFC00; // parent router RLOC
+          const parent = nodeByRloc[parentRloc];
+          if (parent && parent.id !== n.id) {
+            const existing = adj[n.id]?.find(a => a.to === parent.id);
+            if (!existing) {
+              adj[n.id].push({ to: parent.id, cost: 1, edge: null });
+              adj[parent.id].push({ to: n.id, cost: 1, edge: null });
+            }
+          }
+        }
+      }
+
+      // Dijkstra
+      const dist = {};
+      const prev = {};
+      const visited = new Set();
+      for (const id in adj) { dist[id] = Infinity; prev[id] = null; }
+      dist[fromExt] = 0;
+
+      while (true) {
+        let u = null, best = Infinity;
+        for (const id in dist) {
+          if (!visited.has(id) && dist[id] < best) { best = dist[id]; u = id; }
+        }
+        if (u === null || u === toExt) break;
+        visited.add(u);
+        for (const { to, cost } of adj[u]) {
+          const alt = dist[u] + cost;
+          if (alt < dist[to]) { dist[to] = alt; prev[to] = u; }
+        }
+      }
+
+      if (dist[toExt] === Infinity) return null;
+
+      // Reconstruct path
+      const path = [];
+      let cur = toExt;
+      while (cur) { path.unshift(cur); cur = prev[cur]; }
+      return { path, cost: dist[toExt], hops: path.length - 1 };
+    }
+
+    function populatePathDropdowns() {
+      const fromSel = document.getElementById('path-from');
+      const toSel = document.getElementById('path-to');
+      if (!networkData || !networkData.devices.length) return;
+
+      const devices = [...networkData.devices].sort((a, b) => {
+        const na = a.haName || a.extAddress;
+        const nb = b.haName || b.extAddress;
+        return na.localeCompare(nb);
+      });
+
+      const options = devices.map(d => {
+        const name = d.haName || d.extAddress.slice(0, 12) + '...';
+        return `<option value="${d.extAddress}">${escapeHtml(name)}</option>`;
+      }).join('');
+
+      fromSel.innerHTML = options;
+      toSel.innerHTML = options;
+      if (devices.length > 1) toSel.selectedIndex = 1;
+
+      document.getElementById('path-bar').style.display = 'block';
+    }
+
+    document.getElementById('path-find').addEventListener('click', () => {
+      const fromExt = document.getElementById('path-from').value;
+      const toExt = document.getElementById('path-to').value;
+      const info = document.getElementById('path-info');
+
+      if (fromExt === toExt) {
+        info.textContent = 'Select two different devices';
+        info.style.color = '#f88';
+        highlightedPath = [];
+        drawGraph();
+        return;
+      }
+
+      const result = findPath(fromExt, toExt);
+      if (!result) {
+        info.textContent = 'No path found';
+        info.style.color = '#f88';
+        highlightedPath = [];
+      } else {
+        highlightedPath = result.path;
+        const names = result.path.map(ext => {
+          const d = networkData.devices.find(d => d.extAddress === ext);
+          return d?.haName || ext.slice(0, 8);
+        });
+        info.innerHTML = `<span style="color:#4caf50">${result.hops} hop${result.hops !== 1 ? 's' : ''}</span> &mdash; ${names.join(' → ')}`;
+        info.style.color = '#aaa';
+      }
+      drawGraph();
+    });
+
+    document.getElementById('path-clear').addEventListener('click', () => {
+      highlightedPath = [];
+      document.getElementById('path-info').textContent = '';
+      drawGraph();
+    });
+
+    // --- Data fetching ---
+    async function fetchData() {
+      const btn = document.getElementById('refresh-btn');
+      btn.classList.add('loading');
+      btn.textContent = 'Loading...';
+      try {
+        const res = await fetch('/api/network');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        networkData = await res.json();
+
+        document.getElementById('error').style.display = 'none';
+        renderNetworkInfo(networkData);
+        renderDevices(networkData.devices);
+        buildGraph(networkData);
+        populatePathDropdowns();
+
+        if (selectedNode) {
+          const updated = networkData.devices.find(d => d.extAddress === selectedNode.id);
+          if (updated) showNodeDetail(updated);
+        }
+
+        document.getElementById('status').textContent =
+          `Last updated: ${new Date().toLocaleTimeString()}`;
+      } catch (err) {
+        document.getElementById('error').style.display = 'block';
+        document.getElementById('error').textContent = `Error: ${err.message}`;
+        document.getElementById('status').textContent = 'Error fetching data';
+      } finally {
+        btn.classList.remove('loading');
+        btn.textContent = 'Refresh';
+      }
+    }
+
+    // --- Animation loop ---
+    function animate() {
+      simulate();
+      drawGraph();
+      requestAnimationFrame(animate);
+    }
+
+    // --- Init ---
+    setupCanvas();
+    fetchData(); // initial load
+    animate();
+  </script>
+</body>
+</html>

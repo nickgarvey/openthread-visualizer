@@ -1,0 +1,24 @@
+{
+  "name": "openthread-visualizer",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "NODE_TLS_REJECT_UNAUTHORIZED=0 npx tsx src/server.ts",
+    "cli": "NODE_TLS_REJECT_UNAUTHORIZED=0 npx tsx src/cli.ts",
+    "test": "npx vitest run --exclude test/docker.test.ts",
+    "test:docker": "npx vitest run test/docker.test.ts"
+  },
+  "dependencies": {
+    "express": "^4.21.0",
+    "ws": "^8.19.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^20.17.0",
+    "@types/ws": "^8.18.1",
+    "playwright": "^1.50.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}
